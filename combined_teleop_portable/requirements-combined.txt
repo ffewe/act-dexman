@@ -1,0 +1,9 @@
+# The generated proto_util code requires the legacy protobuf runtime.
+protobuf==3.20.*
+numpy>=1.23
+h5py>=3.8
+opencv-python-headless>=4.8
+pyserial>=3.5
+
+# pyzed is supplied by the Stereolabs ZED SDK, not reliably from PyPI.
+# Install a pyzed wheel matching the OS, CPU architecture, Python ABI, and ZED SDK.

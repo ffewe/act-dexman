@@ -50,7 +50,8 @@ def main(args):
     camera_names = task_config['camera_names']
 
     # fixed parameters
-    state_dim = 16
+    # Right-arm-only model: qpos/action are 7D.
+    state_dim = 7
     lr_backbone = 1e-5
     backbone = 'resnet18'
     if policy_class == 'ACT':
@@ -336,15 +337,19 @@ def eval_bc(config, ckpt_name, save_episode=True):
                     force_analysis_history.append(force_analysis.copy())
 
                 qpos_numpy = np.array(obs['qpos'])
-                qpos = pre_process(qpos_numpy)
+                # The model was trained only on the right arm.
+                qpos_right_numpy = qpos_numpy[0:7]
+                qpos = pre_process(qpos_right_numpy)
                 qpos = torch.from_numpy(qpos).float().cuda().unsqueeze(0)
                 qpos_history[:, t] = qpos
                 curr_image = get_image(ts, camera_names)
 
                 force_numpy=np.array(obs['force'])
-                force_list.append(force_numpy.copy()) 
-                ft_data_history.append(force_numpy.copy())
-                force=torch.from_numpy(force_numpy).float().cuda().unsqueeze(0)
+                # Use only right wrist force/torque (6 channels).
+                force_right_numpy = force_numpy[0:6]
+                force_list.append(force_right_numpy.copy()) 
+                ft_data_history.append(force_right_numpy.copy())
+                force=torch.from_numpy(force_right_numpy).float().cuda().unsqueeze(0)
 
                 force_episode_data['timesteps'].append(t)
                 force_episode_data['times'].append(t * DT)
@@ -374,7 +379,11 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
                 ### post-process actions
                 raw_action = raw_action.squeeze(0).cpu().numpy()
-                action = post_process(raw_action)
+                right_action = post_process(raw_action)
+                # Environment expects [right arm, right hand, left arm, left hand].
+                # Keep every non-right-arm command at its current measured value.
+                action = qpos_numpy.copy()
+                action[0:7] = right_action
                 # M=0.01
                 # B=0.01
                 # K=10
@@ -542,7 +551,7 @@ def train_bc(train_dataloader, val_dataloader, config):
             summary_string += f'{k}: {v.item():.3f} '
         print(summary_string)
 
-        if epoch % 100 == 0:
+        if epoch % 1000 == 0:
             ckpt_path = os.path.join(ckpt_dir, f'policy_epoch_{epoch}_seed_{seed}.ckpt')
             torch.save(policy.state_dict(), ckpt_path)
             plot_history(train_history, validation_history, epoch, ckpt_dir, seed)

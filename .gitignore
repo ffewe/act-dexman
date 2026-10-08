@@ -1,1 +1,4 @@
 recordings/*_frames.zip
+ckpt*
+/data
+/runtime_logs

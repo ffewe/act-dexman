@@ -25,12 +25,13 @@ class EpisodicDataset(torch.utils.data.Dataset):
         sample_full_episode = False # hardcode
 
         episode_id = self.episode_ids[index]
-        dataset_path = os.path.join(self.dataset_dir, f'episode_new{episode_id}.hdf5')
+        dataset_path = os.path.join(self.dataset_dir, f'episode_{episode_id + 1:04d}.hdf5')
         with h5py.File(dataset_path, 'r') as root:
             is_sim = root.attrs['sim']
             original_action_shape = root['/action'].shape
             episode_len = original_action_shape[0]
-            action_dim = original_action_shape[1]
+            #action_dim = original_action_shape[1]
+            action_dim = 7
 
             if sample_full_episode:
                 start_ts = 0
@@ -38,9 +39,9 @@ class EpisodicDataset(torch.utils.data.Dataset):
                 start_ts = np.random.choice(episode_len)
 
             # observation at current timestep
-            qpos = root['/observations/qpos'][start_ts]
-            qvel = root['/observations/qvel'][start_ts]
-            force = root['/observations/force'][start_ts]
+            qpos = root['/observations/qpos'][start_ts][0:7]
+            qvel = root['/observations/qvel'][start_ts][0:7]
+            force = root['/observations/force'][start_ts][0:6]
 
             image_dict = dict()
             for cam_name in self.camera_names:
@@ -53,7 +54,7 @@ class EpisodicDataset(torch.utils.data.Dataset):
                 episode_len
             )
 
-            action = root['/action'][start_ts:end_ts]
+            action = root['/action'][start_ts:end_ts,0:7]
 
             action_len = action.shape[0]
 
@@ -141,18 +142,18 @@ def get_norm_stats(dataset_dir, num_episodes):
 
         dataset_path = os.path.join(
             dataset_dir,
-            f'episode_new{episode_idx}.hdf5'
+            f'episode_{episode_idx + 1:04d}.hdf5'
         )
 
         with h5py.File(dataset_path, 'r') as root:
 
             qpos = root[
                 '/observations/qpos'
-            ][()]
+            ][()][:,0:7]
 
             action = root[
                 '/action'
-            ][()]
+            ][()][:,0:7]
 
         all_qpos_data.append(
             torch.from_numpy(qpos).float()

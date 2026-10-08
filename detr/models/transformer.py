@@ -59,7 +59,10 @@ class Transformer(nn.Module):
             additional_pos_embed = additional_pos_embed.unsqueeze(1).repeat(1, bs, 1) # seq, bs, dim
             pos_embed = torch.cat([additional_pos_embed, pos_embed], axis=0)
 
-            addition_input = torch.stack([latent_input, proprio_input, force_input], axis=0)
+            additional_inputs = [latent_input, proprio_input]
+            if force_input is not None:
+                additional_inputs.append(force_input)
+            addition_input = torch.stack(additional_inputs, axis=0)
             src = torch.cat([addition_input, src], axis=0)
         else:
             assert len(src.shape) == 3

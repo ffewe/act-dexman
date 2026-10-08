@@ -1,0 +1,16 @@
+ [Info] [CRobotApiSystem::createRobotApi]create ok:192.168.11.61,initRef:1
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 0 local ip-port: 0.0.0.0-52193,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 1 local ip-port: 0.0.0.0-42445,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 2 local ip-port: 0.0.0.0-45171,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 3 local ip-port: 0.0.0.0-44938,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 4 local ip-port: 0.0.0.0-43789,remoteipPort:-0
+ [Info] [CThreadProcessorBase::start] start thread processor
+ [Info] [CThreadProcessorBase::start] start thread processor
+ [Warning] -10002:The load detected does not match the theoretical value!
+ [Info] [CRobotApiImp::requestJointCount] joint cout is  7
+ [Info] [CRobotApiSystem::initRobotApi]init default ip:192.168.11.61
+ [Info] [CRobotApiSystem::destroyRobotApi]192.168.11.61, refCount:1, InitRef:0
+ [Info] [CRobotStatusThreadProcessor::run] robot status thread stop
+
+ [Info] [CHeartbeatThreadProcessor::run] heartbeat thread stop
+ 

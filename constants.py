@@ -1,7 +1,7 @@
 import pathlib
 
 ### Task parameters
-DATA_DIR = '/home/ubuntu/act-main_6_plus/data'
+DATA_DIR = '/Volume/diana_writing_post_process'
 SIM_TASK_CONFIGS = {
     'sim_transfer_cube_scripted':{
         'dataset_dir': DATA_DIR ,
@@ -35,10 +35,10 @@ SIM_TASK_CONFIGS = {
 REAL_TASK_CONFIGS = {
     'real_dexman':{
 
-        'dataset_dir': DATA_DIR + '/sim_insertion_human',
-        'num_episodes': 200,
-        'episode_len': 900,
-        'camera_names': ['overview_left','overview_right'],
+        'dataset_dir': DATA_DIR ,
+        'num_episodes': 205,
+        'episode_len': 3000,
+        'camera_names': ['color'],
         'control_hz':30
     },
 }

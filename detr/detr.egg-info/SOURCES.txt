@@ -7,6 +7,7 @@ detr.egg-info/dependency_links.txt
 detr.egg-info/top_level.txt
 models/__init__.py
 models/backbone.py
+models/detr_vae (ft).py
 models/detr_vae.py
 models/position_encoding.py
 models/transformer.py
