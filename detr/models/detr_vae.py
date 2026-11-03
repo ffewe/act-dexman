@@ -52,18 +52,10 @@ class DETRVAE(nn.Module):
         self.action_head = nn.Linear(hidden_dim, state_dim)
         self.is_pad_head = nn.Linear(hidden_dim, 1)
         self.query_embed = nn.Embedding(num_queries, hidden_dim)
-        if backbones is not None:
-            self.input_proj = nn.Conv2d(backbones[0].num_channels, hidden_dim, kernel_size=1)
-            self.backbones = nn.ModuleList(backbones)
-            self.input_proj_robot_state = nn.Linear(7, hidden_dim)
-            self.input_proj_force = nn.Linear(6, hidden_dim)
-        else:
-            # input_dim = 14 + 7 # robot_state + env_state
-            self.input_proj_robot_state = nn.Linear(7, hidden_dim)
-            self.input_proj_env_state = nn.Linear(7, hidden_dim)
-            self.input_proj_force=nn.Linear(6,hidden_dim)
-            self.pos = torch.nn.Embedding(2, hidden_dim)
-            self.backbones = None
+        # Visual backbone is unused. Decoder conditions on latent, proprio, and force.
+        self.backbones = None
+        self.input_proj_robot_state = nn.Linear(7, hidden_dim)
+        self.input_proj_force = nn.Linear(6, hidden_dim)
 
         # encoder extra parameters
         self.latent_dim = 32 # final size of latent z # TODO tune
@@ -81,8 +73,8 @@ class DETRVAE(nn.Module):
     def forward(self, qpos, image, force, env_state, actions=None, is_pad=None):
         """
         qpos: batch, qpos_dim
-        image: batch, num_cam, channel, height, width
-        env_state: None
+        image: unused; kept for API compatibility with the visual training loop
+        env_state: unused
         actions: batch, seq, action_dim
         """
         is_training = actions is not None # train or val
@@ -124,32 +116,12 @@ class DETRVAE(nn.Module):
             latent_sample = torch.zeros([bs, self.latent_dim], dtype=torch.float32).to(qpos.device)
             latent_input = self.latent_out_proj(latent_sample)
 
-        if self.backbones is not None:
-            # Image observation features and position embeddings
-            all_cam_features = []
-            all_cam_pos = []
-            for cam_id, cam_name in enumerate(self.camera_names):
-                features, pos = self.backbones[0](image[:, cam_id]) # HARDCODED
-                features = features[0] # take the last layer feature
-                pos = pos[0]
-                all_cam_features.append(self.input_proj(features))
-                all_cam_pos.append(pos)
-            # proprioception features
-
-            proprio_input = self.input_proj_robot_state(qpos)
-            force_input=self.input_proj_force(force)
-            # print(torch.cat([proprio_input, force_input],axis=1).shape)
-            # final_input=torch.cat([proprio_input,force_input],axis=0)
-
-            # fold camera dimension into width dimension
-            src = torch.cat(all_cam_features, axis=3)
-            pos = torch.cat(all_cam_pos, axis=3)
-            hs = self.transformer(src, None, self.query_embed.weight, pos, latent_input, proprio_input, force_input, self.additional_pos_embed.weight)[0]
-        else:
-            qpos = self.input_proj_robot_state(qpos)
-            env_state = self.input_proj_env_state(env_state)
-            transformer_input = torch.cat([qpos, env_state], axis=1) # seq length = 2
-            hs = self.transformer(transformer_input, None, self.query_embed.weight, self.pos.weight)[0]
+        # Decoder memory is latent + proprio + force only. Image is ignored.
+        # src shape (bs, 3, hidden_dim) uses transformer.py's 3D (non-image) path.
+        proprio_input = self.input_proj_robot_state(qpos)
+        force_input = self.input_proj_force(force)
+        src = torch.stack([latent_input, proprio_input, force_input], dim=1)
+        hs = self.transformer(src, None, self.query_embed.weight, self.additional_pos_embed.weight)[0]
         a_hat = self.action_head(hs)
         is_pad_hat = self.is_pad_head(hs)
         return a_hat, is_pad_hat, [mu, logvar]
@@ -246,12 +218,8 @@ def build(args):
     # Right-arm-only action head. qpos/action/force are 7/7/6D.
     state_dim = 7
 
-    # From state
-    # backbone = None # from state for now, no need for conv nets
-    # From image
-    backbones = []
-    backbone = build_backbone(args)
-    backbones.append(backbone)
+    # From state only: no conv backbone, no camera features.
+    backbones = None
 
     transformer = build_transformer(args)
 

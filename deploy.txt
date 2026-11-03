@@ -17,12 +17,12 @@ env -u LD_PRELOAD \
 
 env -u LD_PRELOAD \
   python3 offline_validate.py \
-      --ckpt /home/kira/act-dexman/ckpt/writing_ft/policy_best.ckpt \
-      --dataset-dir /Volume/diana_writing \
-      --episode-file /Volume/diana_writing/episode_0042.hdf5 \
+      --ckpt /home/kira/act-dexman/ckpt/right_arm_only_ft_uponly_new/policy_best.ckpt \
+      --dataset-dir /Volume/diana_new_uponly_post_process \
+      --episode-file /Volume/diana_new_uponly_post_process/episode_0042.hdf5 \
       --start-ts 0 \
       --num-frames 600 \
-      --chunk-size 100 \
+      --chunk-size 50 \
       --hidden-dim 512 \
       --dim-feedforward 3200 \
       --enc-layers 4 \
@@ -31,15 +31,15 @@ env -u LD_PRELOAD \
       --camera-names color \
       --device cuda \
       --filter none \
-      --output /home/kira/act-dexman/ckpt/writing_ft/offline_ep42_first20s.png
+      --output /home/kira/act-dexman/ckpt/right_arm_only_ft_uponly_new/offline_ep42_first20s.png
 
       #7维
 
-export DIANA_API_DIR=/home/kira/act-dexman/combined_teleop_portable/bin
+export DIANA_API_DIR=/home/kira/act-dexman/DianaApi/bin
 export PYTHONPATH=$DIANA_API_DIR:/home/kira/act-dexman:${PYTHONPATH}
-export LD_LIBRARY_PATH=$DIANA_API_DIR:/opt/Project/Dexman_ROS2_SDK/install/diana_api/lib:${LD_LIBRARY_PATH}
+export LD_LIBRARY_PATH=$DIANA_API_DIR:${LD_LIBRARY_PATH}
 env -u LD_PRELOAD \
-ACT_CKPT_DIR=/home/kira/act-dexman/ckpt/right_arm_only_ft_postprocess_data \
+ACT_CKPT_DIR=/home/kira/act-dexman/ckpt/right_arm_f_only \
 ACT_CKPT_NAME=policy_best.ckpt \
 ACT_TASK_NAME=real_dexman \
 ACT_CHUNK_SIZE=100 \
@@ -48,7 +48,7 @@ ACT_HIDDEN_DIM=512 \
 ACT_DIM_FEEDFORWARD=3200 \
 ACT_DEVICE=cuda \
 ACT_TEMPORAL_AGG=False \
-ACT_QUERY_FREQUENCY=1 \
+ACT_QUERY_FREQUENCY=40 \
 python3 combined_teleop_portable/bare_hand_combined_policy_right_only_7d.py \
     --skip-hands \
     --policy ./act_real_policy.py \
@@ -61,20 +61,44 @@ python3 combined_teleop_portable/bare_hand_combined_policy_right_only_7d.py \
     --camera-scale 1.0 \
     --servo-ah-t 0.04 \
     --servo-gain 300 \
+    --max-joint-step-rad 0.12 \
+    --force-log /home/kira/act-dexman/force_curve_tall_new_ft.csv
+
+
+cd /home/kira/act-dexman
+export DIANA_API_DIR=/home/kira/act-dexman/combined_teleop_portable/bin
+export PYTHONPATH=$DIANA_API_DIR:/home/kira/act-dexman:${PYTHONPATH}
+export LD_LIBRARY_PATH=$DIANA_API_DIR:/opt/Project/Dexman_ROS2_SDK/install/diana_api/lib:${LD_LIBRARY_PATH}
+
+env -u LD_PRELOAD \
+  ACT_DEVICE=cuda \
+  ACT_TEMPORAL_AGG=False \
+  ACT_QUERY_FREQUENCY=40 \
+  python3 combined_teleop_portable/bare_hand_combined_policy_right_only_7d_visual.py \
+    --skip-hands \
+    --right-arm-ip 192.168.20.3 \
+    --left-arm-ip 192.168.20.2 \
+    --right-force-torque-port /dev/right_sri \
+    --force-torque-baud 230400 \
+    --force-log /home/kira/act-dexman/force_curve_visual.csv \
+    --rate-hz 30 \
+    --camera-timeout 5 \
+    --servo-ah-t 0.04 \
+    --servo-gain 300 \
     --max-joint-step-rad 0.12
 
 unset LD_PRELOAD
 
 python3 imitate_episodes.py \
     --task_name real_dexman \
-    --ckpt_dir /home/kira/act-dexman/ckpt/right_arm_only_ft_postprocess_data \
+    --ckpt_dir /home/kira/act-dexman/ckpt/right_arm_only_visual_new_11 \
     --policy_class ACT \
     --kl_weight 10 \
     --chunk_size 100 \
     --hidden_dim 512 \
     --batch_size 8 \
     --dim_feedforward 3200 \
-    --num_epochs 15000 \
+    --num_epochs 5000 \
     --lr 1e-5 \
     --seed 0
 

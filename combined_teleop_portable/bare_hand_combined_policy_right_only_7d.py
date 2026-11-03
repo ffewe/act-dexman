@@ -6,7 +6,7 @@ robot layout so ``act_real_policy.py`` can use the measured startup values to
 fill the non-controlled entries:
 
 * qpos:    right arm + right hand, then left arm + left hand (16,)
-* force:   right M4313M1A baseline-relative force/torque (6,)
+* force:   right M4313M1A raw (untared) force/torque (6,)
 * images:  RGB ``color`` image cropped identically to training
 
 Runtime actuation is deliberately masked:
@@ -21,6 +21,7 @@ The left force sensor is never opened by this 7D deployment script.
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import dataclass
 import importlib
 import importlib.util
@@ -28,6 +29,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import sys
 import struct
 import threading
@@ -1262,7 +1264,7 @@ class M4313M1AReader:
 
 
 class ForceSource:
-    """Read and baseline only the right M4313M1A sensor (6 values)."""
+    """Read only the right M4313M1A sensor (6 raw values, no tare)."""
 
     def __init__(self, args: argparse.Namespace, stop_event: threading.Event):
         if not args.right_force_torque_port:
@@ -1292,8 +1294,8 @@ class ForceSource:
                 values = self._raw_snapshot()
                 if values is not None:
                     print(
-                        "[Force] Right sensor ready; baseline will be captured "
-                        "on the first policy observation."
+                        "[Force] Right sensor ready; raw (untared) values "
+                        "are passed to the policy."
                     )
                     return
                 time.sleep(0.02)
@@ -1308,9 +1310,11 @@ class ForceSource:
         values = self._raw_snapshot()
         if values is None:
             raise RuntimeError("right force-torque feedback unavailable or stale")
+        # Training HDF5 stores the raw (untared) wrench, so the policy gets raw
+        # values too.  The first reading is kept only for the input log.
         if self.baseline is None:
             self.baseline = values.copy()
-        return values - self.baseline
+        return values
 
     def stop(self) -> None:
         self.reader.stop()
@@ -1347,7 +1351,7 @@ class PolicyInputLogger:
         self.file.attrs["camera_color_order"] = "RGB"
         self.file.attrs["camera_names"] = ",".join(self.camera_names)
         self.file.attrs["force_order"] = "right M4313M1A 6-axis"
-        self.file.attrs["force_preprocessing"] = "current_force - startup_baseline"
+        self.file.attrs["force_preprocessing"] = "raw (force_baseline is the first reading, not subtracted)"
         self.file.attrs["raw_hand_action"] = (
             "denormalized ACT hand outputs before hysteresis; order: right, left"
         )
@@ -1449,6 +1453,88 @@ class PolicyInputLogger:
             self.file.flush()
             self.file.close()
             self.file = None
+
+
+class ForceCsvLogger:
+    """Append the right-arm 6-axis force curve seen by policy inference.
+
+    Values are the raw observation force, one row per control
+    cycle. This log is independent of the optional HDF5 input log.
+    """
+
+    COLUMNS = (
+        "timestamp_s",
+        "fx_n",
+        "fy_n",
+        "fz_n",
+        "mx_nm",
+        "my_nm",
+        "mz_nm",
+    )
+
+    def __init__(self, path: str):
+        output = Path(path).expanduser()
+        if output.exists():
+            raise FileExistsError(f"force log already exists: {output}")
+        if output.suffix.lower() != ".csv":
+            raise ValueError(f"force log path must end in .csv: {output}")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        self.path = output.resolve()
+        self.count = 0
+        self._file = output.open("w", newline="", encoding="utf-8")
+        self._writer = csv.writer(self._file)
+        self._writer.writerow(self.COLUMNS)
+        self._saved_notice = False
+        self.save()
+
+    def append(self, timestamp: float, force: np.ndarray) -> None:
+        if self._file is None:
+            raise RuntimeError("force log is already closed")
+        values = np.asarray(force, dtype=np.float64).reshape(-1)
+        if values.shape != (POLICY_FORCE_DIM,) or not np.all(np.isfinite(values)):
+            raise ValueError("force log requires 6 finite force/torque values")
+        self._writer.writerow([float(timestamp), *values.tolist()])
+        self.count += 1
+        self._file.flush()
+
+    def save(self, reason: str | None = None) -> Path:
+        """Flush the CSV to disk. Safe to call again after Ctrl+C."""
+        if self._file is not None:
+            self._file.flush()
+            os.fsync(self._file.fileno())
+        if reason is not None and not self._saved_notice:
+            print(
+                f"[Force-log] {reason}: wrote {self.count} samples to {self.path}",
+                flush=True,
+            )
+            self._saved_notice = True
+        return self.path
+
+    def close(self) -> None:
+        if self._file is None:
+            return
+        self.save()
+        self._file.close()
+        self._file = None
+
+
+def _install_force_log_sigint(force_logger: ForceCsvLogger, stop_event: threading.Event) -> None:
+    """Flush the force CSV as soon as Ctrl+C is delivered."""
+
+    previous = signal.getsignal(signal.SIGINT)
+
+    def _handler(signum: int, frame: Any) -> None:
+        stop_event.set()
+        try:
+            force_logger.save(reason="Ctrl+C")
+        except Exception as exc:
+            print(f"[Force-log] save failed: {exc}", file=sys.stderr)
+        if callable(previous) and previous not in (signal.SIG_DFL, signal.SIG_IGN):
+            previous(signum, frame)
+            return
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, _handler)
 
 
 def build_observation(
@@ -1642,6 +1728,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="optional HDF5 path for post-preprocessing observations and actions",
     )
     parser.add_argument(
+        "--force-log",
+        help=(
+            "optional CSV path for the right-arm 6-axis force curve "
+            "(raw Fx Fy Fz Mx My Mz, one row per control cycle)"
+        ),
+    )
+    parser.add_argument(
         "--no-control",
         action="store_true",
         help="read sensors and run inference without any arm or hand commands",
@@ -1688,6 +1781,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--camera-scale must be greater than zero and at most 1")
     if args.feedback_timeout <= 0.0 or args.force_torque_timeout <= 0.0:
         parser.error("feedback timeouts must be greater than zero")
+    if args.force_log is not None and not str(args.force_log).strip():
+        parser.error("--force-log requires a CSV path")
     for side in SIDES:
         thresholds = getattr(args, f"{side}_native_force_threshold")
         speeds = getattr(args, f"{side}_native_force_speed")
@@ -1698,29 +1793,47 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def _diana_sdk_dir() -> Path:
+    """Return the single Diana SDK directory used for both preload and import.
+
+    DIANA_API_DIR is the host SDK (DianaApi/bin).  The copy under
+    combined_teleop_portable/bin is an older build.  Putting both on sys.path
+    and preloading one while importing the other segfaults inside CDLL,
+    because libDianaApi.so then binds to the other tree's libBasicSdk.so and
+    libToolSdk.so.  When DIANA_API_DIR is unset, fall back to the bundled copy
+    alone so the three libraries still come from one directory.
+    """
+    env_dir = os.environ.get("DIANA_API_DIR")
+    if env_dir:
+        sdk_dir = Path(env_dir).expanduser().resolve()
+        if not (sdk_dir / "DianaApi.py").is_file():
+            raise ModuleNotFoundError(
+                f"DIANA_API_DIR={sdk_dir} does not contain DianaApi.py"
+            )
+        return sdk_dir
+
+    sdk_dir = (SCRIPT_DIR / "bin").resolve()
+    if not (sdk_dir / "DianaApi.py").is_file():
+        raise ModuleNotFoundError(
+            "DianaApi.py was not found; set DIANA_API_DIR to the Diana API "
+            "bin directory"
+        )
+    return sdk_dir
+
+
 def _import_diana_api() -> Any:
-    # Prefer the vendor package installed on the host, but also make the
-    # repository-local SDK directory importable.  The latter is important
-    # when this script is launched from a clean shell without PYTHONPATH or
-    # DIANA_API_DIR set (the SDK ships with this deployment under bin/).
-    candidate_dirs = [
-        os.environ.get("DIANA_API_DIR"),
-        str(SCRIPT_DIR / "bin"),
+    sdk_dir = _diana_sdk_dir()
+    sdk_dir_str = str(sdk_dir)
+    sys.path[:] = [
+        entry for entry in sys.path if os.path.abspath(entry) != sdk_dir_str
     ]
-    sdk_dir: Path | None = None
-    for directory in candidate_dirs:
-        if directory:
-            directory = str(Path(directory).expanduser().resolve())
-            if directory not in sys.path:
-                sys.path.insert(0, directory)
-            if sdk_dir is None and (Path(directory) / "DianaApi.py").is_file():
-                sdk_dir = Path(directory)
+    sys.path.insert(0, sdk_dir_str)
 
     # The bundled Linux vendor library has no $ORIGIN rpath; libDianaApi.so
     # therefore cannot resolve its sibling libBasicSdk.so/libToolSdk.so when
     # LD_LIBRARY_PATH was not exported before Python started.  Preload those
-    # dependencies into the global namespace so DianaApi.py can load them.
-    if sdk_dir is not None and sys.platform.startswith("linux"):
+    # dependencies from the same directory that provides DianaApi.py.
+    if sys.platform.startswith("linux"):
         import ctypes
 
         for library_name in ("libBasicSdk.so", "libToolSdk.so"):
@@ -1728,16 +1841,20 @@ def _import_diana_api() -> Any:
             if library_path.is_file():
                 ctypes.CDLL(str(library_path), mode=ctypes.RTLD_GLOBAL)
 
-    try:
-        import DianaApi
-    except ModuleNotFoundError as exc:
-        if exc.name == "DianaApi":
-            raise ModuleNotFoundError(
-                "DianaApi.py was not found; set DIANA_API_DIR to "
-                "combined_teleop_portable/bin"
-            ) from exc
-        raise
+    loaded = sys.modules.get("DianaApi")
+    if loaded is not None:
+        loaded_file = getattr(loaded, "__file__", None)
+        loaded_dir = Path(loaded_file).resolve().parent if loaded_file else None
+        if loaded_dir != sdk_dir:
+            del sys.modules["DianaApi"]
 
+    import DianaApi
+
+    loaded_file = getattr(DianaApi, "__file__", None)
+    if loaded_file is None or Path(loaded_file).resolve().parent != sdk_dir:
+        raise ImportError(
+            f"DianaApi loaded from {loaded_file}, expected {sdk_dir / 'DianaApi.py'}"
+        )
     return DianaApi
 
 
@@ -1785,6 +1902,7 @@ def run(args: argparse.Namespace) -> int:
     force_source: ForceSource | None = None
     camera_source: RealSenseCameraSource | None = None
     input_logger: PolicyInputLogger | None = None
+    force_logger: ForceCsvLogger | None = None
     return_code = 0
     try:
         if not args.no_force_torque:
@@ -1860,6 +1978,17 @@ def run(args: argparse.Namespace) -> int:
                 None if force_source is None else force_source.baseline
             )
             print(f"[Input-log] Recording policy inputs to {input_logger.path}")
+        if args.force_log:
+            force_logger = ForceCsvLogger(args.force_log)
+            if force_source is None:
+                print(
+                    "[Force-log] No force sensor; CSV will record the zero force input."
+                )
+            print(
+                "[Force-log] Recording raw right-arm force to "
+                f"{force_logger.path}"
+            )
+            _install_force_log_sigint(force_logger, stop_event)
         period = 1.0 / args.rate_hz
         next_tick = time.monotonic()
         start_time = next_tick
@@ -1881,6 +2010,8 @@ def run(args: argparse.Namespace) -> int:
             if input_logger is not None and force_source is not None:
                 input_logger.set_force_baseline(force_source.baseline)
             log_row = None if input_logger is None else input_logger.append(observation)
+            if force_logger is not None:
+                force_logger.append(observation["timestamp"], observation["force"])
             if args.print_joints:
                 # These are the measured arm joint angles contained in the
                 # observation passed to the policy, not the model output.
@@ -1938,7 +2069,12 @@ def run(args: argparse.Namespace) -> int:
             elif -remaining > period:
                 next_tick = time.monotonic()
     except KeyboardInterrupt:
-        print("\n[Run] Ctrl+C received; shutting down.")
+        print("\n[Run] Ctrl+C received; saving force log.", flush=True)
+        if force_logger is not None:
+            try:
+                force_logger.save(reason="Ctrl+C")
+            except Exception as exc:
+                print(f"[Force-log] save failed: {exc}", file=sys.stderr)
     except Exception as exc:
         print(f"[Run] Policy deployment failed: {exc}", file=sys.stderr)
         return_code = 1
@@ -1949,6 +2085,12 @@ def run(args: argparse.Namespace) -> int:
                 input_logger.close()
             except Exception as exc:
                 print(f"[Input-log] close failed: {exc}", file=sys.stderr)
+        if force_logger is not None:
+            try:
+                force_logger.save(reason="shutdown")
+                force_logger.close()
+            except Exception as exc:
+                print(f"[Force-log] close failed: {exc}", file=sys.stderr)
         for arm in reversed(list(arms.values())):
             try:
                 arm.cleanup()

@@ -119,32 +119,12 @@ def load_stats(args):
     return get_norm_stats(args.dataset_dir, episode_count)
 
 
-def build_model(args, device):
-    # get_args_parser has required training-only arguments. Supplying harmless
-    # placeholders lets this standalone validator reuse the project builder.
-    model_args = get_args_parser().parse_args([
-        "--ckpt_dir", "/tmp/offline_validate",
-        "--policy_class", "ACT",
-        "--task_name", "offline",
-        "--seed", "0",
-        "--num_epochs", "1",
-    ])
-    # The checkpoints used with /Volume/diana_writing are the legacy
-    # force-conditioned 16D models: qpos/action=16 and force=12.  The
-    # repository's current default builder is the 7D right-arm-only model,
-    # so explicitly select the force model here before constructing it.
-    model_args.use_force_model = True
-    for name in ("backbone", "camera_names", "hidden_dim", "dim_feedforward",
-                 "enc_layers", "dec_layers", "nheads"):
-        setattr(model_args, name, getattr(args, name))
-    model_args.num_queries = args.chunk_size
-    model = build_ACT_model(model_args).to(device)
-
+def load_checkpoint_state_dict(path, device):
     try:
-        checkpoint = torch.load(args.ckpt, map_location=device)
+        checkpoint = torch.load(path, map_location=device)
     except Exception as exc:
         raise RuntimeError(
-            f"Could not load checkpoint {args.ckpt!r}. It may be incomplete or "
+            f"Could not load checkpoint {path!r}. It may be incomplete or "
             "not a PyTorch checkpoint; verify the file was copied fully.") from exc
     if isinstance(checkpoint, dict):
         for key in ("model_state_dict", "state_dict", "model"):
@@ -159,6 +139,69 @@ def build_model(args, device):
     for prefix in ("module.", "model."):
         if checkpoint and all(key.startswith(prefix) for key in checkpoint):
             checkpoint = {key[len(prefix):]: value for key, value in checkpoint.items()}
+    return checkpoint
+
+
+def checkpoint_action_dim(state_dict):
+    for key, value in state_dict.items():
+        if key.endswith("action_head.weight") and hasattr(value, "shape"):
+            return int(value.shape[0])
+    raise KeyError("Checkpoint does not contain action_head.weight")
+
+
+def take_training_slices(qpos, force, actions, qpos_dim, action_dim):
+    """Match utils.py: right arm is [0:7], right-wrist force is [0:6]."""
+    if qpos.shape[1] < qpos_dim or actions.shape[1] < action_dim:
+        raise ValueError(
+            "Normalization/data dimension mismatch: "
+            f"qpos={qpos.shape[1]} (stats={qpos_dim}), "
+            f"action={actions.shape[1]} (stats={action_dim})")
+    if qpos.shape[1] != qpos_dim:
+        print(f"Using qpos [:, :{qpos_dim}] from {qpos.shape[1]}D observations")
+        qpos = qpos[:, :qpos_dim]
+    if actions.shape[1] != action_dim:
+        print(f"Using action [:, :{action_dim}] from {actions.shape[1]}D actions")
+        actions = actions[:, :action_dim]
+    # 7D checkpoints consume the right wrist only. 16D checkpoints consume
+    # the stored 12D bimanual force vector.
+    force_dim = 6 if qpos_dim == 7 else force.shape[1]
+    if force.shape[1] < force_dim:
+        raise ValueError(
+            f"force dimension {force.shape[1]} is smaller than the model input {force_dim}")
+    if force.shape[1] != force_dim:
+        print(f"Using force [:, :{force_dim}] from {force.shape[1]}D force")
+        force = force[:, :force_dim]
+    return qpos, force, actions
+
+
+def build_model(args, device):
+    # get_args_parser has required training-only arguments. Supplying harmless
+    # placeholders lets this standalone validator reuse the project builder.
+    model_args = get_args_parser().parse_args([
+        "--ckpt_dir", "/tmp/offline_validate",
+        "--policy_class", "ACT",
+        "--task_name", "offline",
+        "--seed", "0",
+        "--num_epochs", "1",
+    ])
+    checkpoint = load_checkpoint_state_dict(args.ckpt, device)
+    action_dim = checkpoint_action_dim(checkpoint)
+    # use_force_model selects detr_vae_ft.py, the legacy 16D + 12D model.
+    # A 7D action head is detr_vae.py: right arm 7D and right-wrist force 6D.
+    if action_dim == 7:
+        model_args.use_force_model = False
+        print("Building 7D right-arm force model (detr_vae)")
+    elif action_dim == 16:
+        model_args.use_force_model = True
+        print("Building 16D force model (detr_vae_ft)")
+    else:
+        raise ValueError(
+            f"Unsupported checkpoint action dimension {action_dim}; expected 7 or 16")
+    for name in ("backbone", "camera_names", "hidden_dim", "dim_feedforward",
+                 "enc_layers", "dec_layers", "nheads"):
+        setattr(model_args, name, getattr(args, name))
+    model_args.num_queries = args.chunk_size
+    model = build_ACT_model(model_args).to(device)
 
     # Older training code included one extra encoder special token, so its
     # ``pos_table`` has length num_queries + 3 instead of num_queries + 2.
@@ -305,11 +348,8 @@ def main(args):
     print(f"Loading episode: {dataset_path}")
     first, last, episode_len, qpos, force, actions, image_data = load_episode(
         dataset_path, args.camera_names, args.start_ts, args.num_frames)
-    if qpos.shape[1] != qpos_mean.size or actions.shape[1] != action_mean.size:
-        raise ValueError(
-            "Normalization/data dimension mismatch: "
-            f"qpos={qpos.shape[1]} (stats={qpos_mean.size}), "
-            f"action={actions.shape[1]} (stats={action_mean.size})")
+    qpos, force, actions = take_training_slices(
+        qpos, force, actions, qpos_mean.size, action_mean.size)
     offset = 1 if args.target_mode == "next" else 0
     valid_last = min(last, episode_len - offset - args.horizon_index)
     if first >= valid_last:
