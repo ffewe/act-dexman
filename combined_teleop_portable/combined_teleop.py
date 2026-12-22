@@ -176,7 +176,8 @@ class CameraStreamer:
         try:
             while not self.stop_event.is_set():
                 self._accept_viewer()
-                if self.video_path is None and self.client_socket is None:
+                if (self.video_path is None and self.client_socket is None
+                        and getattr(self, "frame_sink", None) is None):
                     self.stop_event.wait(0.01)
                     continue
                 if self.zed.grab(runtime) != self.sl.ERROR_CODE.SUCCESS:

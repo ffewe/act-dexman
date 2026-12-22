@@ -1,3 +1,36 @@
+# 16D 快捷启动，脚本内可修改 SDK、权重、双臂 IP 和控制参数
+cd /home/kira/act-dexman
+bash deploy_act_16d.sh check
+bash deploy_act_16d.sh dry-run --model-type visual --no-temporal-agg --query-frequency 40
+bash deploy_act_16d.sh dry-run --temporal-agg --temporal-k 0.01
+# 观察真实反馈和预测，不发控制指令
+bash deploy_act_16d.sh observe --max-steps 300 --print --print-every 10
+# 本机桥使用 /dev/paxini/RIGHT 和 /dev/paxini/LEFT，退出时释放串口。检查时不使能手或连接双臂。
+bash deploy_act_16d.sh hands-check
+# live 回位使用 Dexman_Lerobot/configs/home_pose.yaml 的 left/right、move_j_vel、move_j_acc。
+# 双手到位后依次执行左臂和右臂 MoveJ。--servo-* 和 --max-joint-step-rad 仅控制 ACT 执行阶段。
+# --enable-hands 表示已确认本次上电双手已初始化，双手空载，允许使能。live 自动张手并恢复拇指预弯，再回位双臂。不会调用上电初始化。
+# 退出时本地手桥会下使能，请确保抓持物有支撑。若使用已有使能桥，改传左右 --*-hand-socket 并去掉 --enable-hands。
+# 确认两臂路径无障碍后传 --workspace-clear，默认 ACT_HOME_TIMEOUT=30 秒。observe 仅报告偏差。
+# bash deploy_act_16d.sh live --workspace-clear --enable-hands --model-type visual --rate-hz 30 --query-frequency 40
+# bash deploy_act_16d.sh live --workspace-clear --enable-hands --model-type ft --ckpt-dir "$FT_DIR" --rate-hz 30
+# 命令行参数优先于环境变量，环境变量优先于脚本默认值。
+# 非聚合时每 40 个控制步推理一次，聚合时每步推理。--max-steps 按控制步计数。
+
+# Peg-in-hole 16D ACT 离线验证。部署时保留 detr_vae.py 为视觉版，detr_vae_ft.py 为带力版。
+# 两个目录各自需要 policy_best.ckpt 和对应的 dataset_stats.pkl。
+cd /home/kira/act-dexman
+ACT_CKPT_DIR=ckpt/peg-in-hole_visual python3 combined_teleop_portable/bare_hand_combined_policy_pre7d.py \
+  --policy ./act_real_act_policy_16d.py --model-type visual --dry-run
+
+# 先将 FT_DIR 设为实际带力模型目录
+ACT_CKPT_DIR="${FT_DIR:?请设置带力权重目录}" python3 combined_teleop_portable/bare_hand_combined_policy_pre7d.py \
+  --policy ./act_real_act_policy_16d.py --model-type ft --dry-run
+
+# --model-type auto 根据权重识别。visual 跳过力传感器，ft 需要左右两路补偿力。
+# --dry-run 不连接硬件。实机需配置双臂 IP、双手 bridge socket 和 ZED。
+# ft 另需 --force-torque-port /dev/right_sri --left-force-torque-port /dev/left_sri
+# 以下为历史命令
  
 env -u LD_PRELOAD \
   python3 combined_teleop_portable/bare_hand_combined_policy_right_only_16d.py \
@@ -39,7 +72,7 @@ export DIANA_API_DIR=/home/kira/act-dexman/DianaApi/bin
 export PYTHONPATH=$DIANA_API_DIR:/home/kira/act-dexman:${PYTHONPATH}
 export LD_LIBRARY_PATH=$DIANA_API_DIR:${LD_LIBRARY_PATH}
 env -u LD_PRELOAD \
-ACT_CKPT_DIR=/home/kira/act-dexman/ckpt/right_arm_f_only \
+ACT_CKPT_DIR=/home/kira/act-dexman/ckpt/right_arm_only_fonly_plain \
 ACT_CKPT_NAME=policy_best.ckpt \
 ACT_TASK_NAME=real_dexman \
 ACT_CHUNK_SIZE=100 \
@@ -91,7 +124,25 @@ unset LD_PRELOAD
 
 python3 imitate_episodes.py \
     --task_name real_dexman \
-    --ckpt_dir /home/kira/act-dexman/ckpt/right_arm_only_visual_new_11 \
+    --ckpt_dir /home/kira/act-dexman/ckpt/right_arm_only_vision_plain_contact \
+    --policy_class ACT \
+    --kl_weight 10 \
+    --chunk_size 100 \
+    --hidden_dim 512 \
+    --batch_size 8 \
+    --dim_feedforward 3200 \
+    --num_epochs 8000 \
+    --lr 1e-5 \
+    --seed 0
+
+
+
+cd ~/act-dexman
+unset LD_PRELOAD
+
+python3 imitate_episodes.py \
+    --task_name real_dexman \
+    --ckpt_dir ckpt/peg-in-hole_visual \
     --policy_class ACT \
     --kl_weight 10 \
     --chunk_size 100 \
@@ -103,5 +154,42 @@ python3 imitate_episodes.py \
     --seed 0
 
 
+cd /home/kira/act-dexman
 
+### 检查依赖
 
+bash deploy_act_16d.sh check
+
+### 离线测试
+
+bash deploy_act_16d.sh dry-run
+
+### 真机读取反馈并推理，不发送运动指令
+
+bash deploy_act_16d.sh observe \
+    --print \
+    --print-every 10 \
+    --max-steps 300
+
+### 真机部署视觉模型
+
+bash deploy_act_16d.sh live \
+    --model-type visual \
+    --ckpt-dir ckpt/peg-in-hole_visual \
+    --no-temporal-agg \
+    --query-frequency 40 \
+    --rate-hz 30 \
+    --servo-ah-t 0.04 \
+    --servo-gain 300 \
+    --max-joint-step-rad 0.12
+
+### 真机部署带力模型
+
+bash deploy_act_16d.sh live \
+    --model-type ft \
+    --ckpt-dir ckpt/peg-in-hole_ft \
+    --no-temporal-agg \
+    --query-frequency 40 \
+    --right-force-torque-port /dev/right_sri \
+    --left-force-torque-port /dev/left_sri \
+    --rate-hz 30

@@ -52,39 +52,29 @@ class DETRVAE(nn.Module):
         self.action_head = nn.Linear(hidden_dim, state_dim)
         self.is_pad_head = nn.Linear(hidden_dim, 1)
         self.query_embed = nn.Embedding(num_queries, hidden_dim)
-        # qpos is used by both the visual and state-only decoder paths.
-        # Keep this projection defined regardless of whether a CNN backbone
-        # is enabled; the visual path also conditions the decoder on qpos.
-        self.input_proj_robot_state = nn.Linear(16, hidden_dim)
-
-        if backbones is not None:
-            self.input_proj = nn.Conv2d(backbones[0].num_channels, hidden_dim, kernel_size=1)
-            self.backbones = nn.ModuleList(backbones)
-
-        else:
-            # input_dim = 14 + 7 # robot_state + env_state
-            self.input_proj_env_state = nn.Linear(7, hidden_dim)
-            self.pos = torch.nn.Embedding(2, hidden_dim)
-            self.backbones = None
+        # Visual backbone is unused. Decoder conditions on latent, proprio, and force.
+        self.backbones = None
+        self.input_proj_robot_state = nn.Linear(7, hidden_dim)
+        self.input_proj_force = nn.Linear(6, hidden_dim)
 
         # encoder extra parameters
         self.latent_dim = 32 # final size of latent z # TODO tune
         self.cls_embed = nn.Embedding(1, hidden_dim) # extra cls token embedding
-        self.encoder_action_proj = nn.Linear(16, hidden_dim) # project action to embedding
-        self.encoder_joint_proj = nn.Linear(16, hidden_dim)  # project qpos to embedding
+        self.encoder_action_proj = nn.Linear(7, hidden_dim) # project action to embedding
+        self.encoder_joint_proj = nn.Linear(7, hidden_dim)  # project qpos to embedding
         self.latent_proj = nn.Linear(hidden_dim, self.latent_dim*2) # project hidden state to latent std, var
-        self.register_buffer('pos_table', get_sinusoid_encoding_table(1+1+num_queries, hidden_dim)) # [CLS], qpos, a_seq
+        self.force_proj=nn.Linear(6,hidden_dim)
+        self.register_buffer('pos_table', get_sinusoid_encoding_table(1+1+1+num_queries, hidden_dim)) # [CLS], qpos, a_seq
 
         # decoder extra parameters
         self.latent_out_proj = nn.Linear(self.latent_dim, hidden_dim) # project latent sample to embedding
-        self.additional_pos_embed = nn.Embedding(2, hidden_dim) # learned position embedding for latent and proprio only
+        self.additional_pos_embed = nn.Embedding(3, hidden_dim) # learned position embedding for proprio and latent
 
     def forward(self, qpos, image, force, env_state, actions=None, is_pad=None):
         """
         qpos: batch, qpos_dim
-        image: batch, num_cam, channel, height, width
-        env_state: None
-        force: accepted for API compatibility, but intentionally ignored
+        image: unused; kept for API compatibility with the visual training loop
+        env_state: unused
         actions: batch, seq, action_dim
         """
         is_training = actions is not None # train or val
@@ -98,14 +88,17 @@ class DETRVAE(nn.Module):
             cls_embed = self.cls_embed.weight # (1, hidden_dim)
             cls_embed = torch.unsqueeze(cls_embed, axis=0).repeat(bs, 1, 1) # (bs, 1, hidden_dim)
 
-            encoder_input = torch.cat([cls_embed, qpos_embed, action_embed], axis=1) # (bs, seq+1, hidden_dim)
+            force_embed = self.force_proj(force)
+            force_embed = torch.unsqueeze(force_embed, axis=1)
+            #encoder_input = torch.cat([cls_embed, qpos_embed, action_embed], axis=1) # (bs, seq+1, hidden_dim)
 
+            encoder_input = torch.cat([cls_embed, force_embed, qpos_embed, action_embed], axis=1) # (bs, seq+1, hidden_dim)
             encoder_input = encoder_input.permute(1, 0, 2) # (seq+1, bs, hidden_dim)
             # do not mask cls token
 
-            #cls_joint_is_pad = torch.full((bs, 3), False).to(qpos.device) # False: not a padding
+            cls_joint_is_pad = torch.full((bs, 3), False).to(qpos.device) # False: not a padding
 
-            cls_joint_is_pad = torch.full((bs, 2), False).to(qpos.device) # False: not a padding
+            #cls_joint_is_pad = torch.full((bs, 2), False).to(qpos.device) # False: not a padding
             is_pad = torch.cat([cls_joint_is_pad, is_pad], axis=1)  # (bs, seq+1)
             # obtain position embedding
             pos_embed = self.pos_table.clone().detach()
@@ -123,29 +116,12 @@ class DETRVAE(nn.Module):
             latent_sample = torch.zeros([bs, self.latent_dim], dtype=torch.float32).to(qpos.device)
             latent_input = self.latent_out_proj(latent_sample)
 
-        if self.backbones is not None:
-            # Image observation features and position embeddings
-            all_cam_features = []
-            all_cam_pos = []
-            for cam_id, cam_name in enumerate(self.camera_names):
-                features, pos = self.backbones[0](image[:, cam_id]) # HARDCODED
-                features = features[0] # take the last layer feature
-                pos = pos[0]
-                all_cam_features.append(self.input_proj(features))
-                all_cam_pos.append(pos)
-            # proprioception features
-
-            proprio_input = self.input_proj_robot_state(qpos)
-            # fold camera dimension into width dimension
-            src = torch.cat(all_cam_features, axis=3)
-            pos = torch.cat(all_cam_pos, axis=3)
-            # Visual-only decoder: no force token is provided.
-            hs = self.transformer(src, None, self.query_embed.weight, pos, latent_input, proprio_input, None, self.additional_pos_embed.weight)[0]
-        else:
-            qpos = self.input_proj_robot_state(qpos)
-            env_state = self.input_proj_env_state(env_state)
-            transformer_input = torch.cat([qpos, env_state], axis=1) # seq length = 2
-            hs = self.transformer(transformer_input, None, self.query_embed.weight, self.pos.weight)[0]
+        # Decoder memory is latent + proprio + force only. Image is ignored.
+        # src shape (bs, 3, hidden_dim) uses transformer.py's 3D (non-image) path.
+        proprio_input = self.input_proj_robot_state(qpos)
+        force_input = self.input_proj_force(force)
+        src = torch.stack([latent_input, proprio_input, force_input], dim=1)
+        hs = self.transformer(src, None, self.query_embed.weight, self.additional_pos_embed.weight)[0]
         a_hat = self.action_head(hs)
         is_pad_hat = self.is_pad_head(hs)
         return a_hat, is_pad_hat, [mu, logvar]
@@ -239,14 +215,11 @@ def build_encoder(args):
 
 
 def build(args):
-    state_dim = 16 # TODO hardcode
+    # Right-arm-only action head. qpos/action/force are 7/7/6D.
+    state_dim = 7
 
-    # From state
-    # backbone = None # from state for now, no need for conv nets
-    # From image
-    backbones = []
-    backbone = build_backbone(args)
-    backbones.append(backbone)
+    # From state only: no conv backbone, no camera features.
+    backbones = None
 
     transformer = build_transformer(args)
 

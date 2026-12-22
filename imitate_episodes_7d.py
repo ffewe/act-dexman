@@ -12,6 +12,7 @@ import h5py
 
 from constants import DT
 from constants import PUPPET_GRIPPER_JOINT_OPEN
+#from utils_f_norm_raw import load_data
 from utils import load_data # data functions
 from utils import sample_box_pose, sample_insertion_pose # robot functions
 from utils import compute_dict_mean, set_seed, detach_dict # helper functions
@@ -50,6 +51,7 @@ def main(args):
     camera_names = task_config['camera_names']
 
     # fixed parameters
+    # Right-arm-only model: qpos/action are 7D.
     state_dim = 7
     lr_backbone = 1e-5
     backbone = 'resnet18'
@@ -336,21 +338,25 @@ def eval_bc(config, ckpt_name, save_episode=True):
                     force_analysis_history.append(force_analysis.copy())
 
                 qpos_numpy = np.array(obs['qpos'])
+                # The model was trained only on the right arm.
                 qpos_right_numpy = qpos_numpy[0:7]
                 qpos = pre_process(qpos_right_numpy)
                 qpos = torch.from_numpy(qpos).float().cuda().unsqueeze(0)
                 qpos_history[:, t] = qpos
                 curr_image = get_image(ts, camera_names)
 
-                force_numpy=np.array(obs['force'])
+                # force_numpy=np.array(obs['force'])
+                force_numpy = np.array(obs['contact_force'])
+                # Use only right wrist force/torque (6 channels).
                 force_right_numpy = force_numpy[0:6]
-                force_list.append(force_numpy.copy()) 
-                ft_data_history.append(force_numpy.copy())
+                force_list.append(force_right_numpy.copy()) 
+                ft_data_history.append(force_right_numpy.copy())
                 force=torch.from_numpy(force_right_numpy).float().cuda().unsqueeze(0)
 
                 force_episode_data['timesteps'].append(t)
                 force_episode_data['times'].append(t * DT)
-                force_episode_data['forces'].append(obs['force'].copy())
+                # force_episode_data['forces'].append(obs['force'].copy())
+                force_episode_data['forces'].append(obs['contact_force'].copy())
 
                
                 ### query policy
@@ -376,7 +382,11 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
                 ### post-process actions
                 raw_action = raw_action.squeeze(0).cpu().numpy()
-                action = post_process(raw_action)
+                right_action = post_process(raw_action)
+                # Environment expects [right arm, right hand, left arm, left hand].
+                # Keep every non-right-arm command at its current measured value.
+                action = qpos_numpy.copy()
+                action[0:7] = right_action
                 # M=0.01
                 # B=0.01
                 # K=10

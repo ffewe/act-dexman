@@ -78,7 +78,8 @@ def build_ACT_model_and_optimizer(args_override):
         setattr(args, k, v)
 
     model = build_ACT_model(args)
-    model.to(torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
+    device = getattr(args, "inference_device", None)
+    model.to(device if device is not None else torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
 
     param_dicts = [
         {"params": [p for n, p in model.named_parameters() if "backbone" not in n and p.requires_grad]},

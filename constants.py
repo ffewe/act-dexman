@@ -1,7 +1,7 @@
 import pathlib
 
 ### Task parameters
-DATA_DIR = '/Volume/diana_writing_test/'
+DATA_DIR = '/Volume/DexmanData/alignment/act_hdf5_lerobot_20261220T095509_a80e4061_peg_in_hole_100'
 SIM_TASK_CONFIGS = {
     'sim_transfer_cube_scripted':{
         'dataset_dir': DATA_DIR ,
@@ -36,7 +36,7 @@ REAL_TASK_CONFIGS = {
     'real_dexman':{
 
         'dataset_dir': DATA_DIR ,
-        'num_episodes': 50,
+        'num_episodes': 100,
         'episode_len': 3000,
         'camera_names': ['color'],
         'control_hz':30

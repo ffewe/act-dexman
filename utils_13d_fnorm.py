@@ -30,7 +30,8 @@ class EpisodicDataset(torch.utils.data.Dataset):
             is_sim = root.attrs['sim']
             original_action_shape = root['/action'].shape
             episode_len = original_action_shape[0]
-            action_dim = original_action_shape[1]
+            #action_dim = original_action_shape[1]
+            action_dim = 13  # 7D robot action + 6D future force
 
             if sample_full_episode:
                 start_ts = 0
@@ -38,9 +39,9 @@ class EpisodicDataset(torch.utils.data.Dataset):
                 start_ts = np.random.choice(episode_len)
 
             # observation at current timestep
-            qpos = root['/observations/qpos'][start_ts]
-            qvel = root['/observations/qvel'][start_ts]
-            force = root['/observations/force'][start_ts]
+            qpos = root['/observations/qpos'][start_ts][0:7]
+            qvel = root['/observations/qvel'][start_ts][0:7]
+            force = root['/observations/force'][start_ts][0:6]
 
             image_dict = dict()
             for cam_name in self.camera_names:
@@ -53,7 +54,8 @@ class EpisodicDataset(torch.utils.data.Dataset):
                 episode_len
             )
 
-            action = root['/action'][start_ts:end_ts]
+            action = root['/action'][start_ts:end_ts, 0:7]
+            future_force = root['/observations/force'][start_ts:end_ts, 0:6]
 
             action_len = action.shape[0]
 
@@ -65,7 +67,8 @@ class EpisodicDataset(torch.utils.data.Dataset):
                 dtype=np.float32
             )
 
-            padded_action[:action_len] = action
+            padded_action[:action_len, :7] = action
+            padded_action[:action_len, 7:] = future_force
 
             is_pad = np.ones(
                 self.chunk_size,
@@ -136,6 +139,7 @@ def get_norm_stats(dataset_dir, num_episodes):
 
     all_qpos_data = []
     all_action_data = []
+    all_force_data = []
 
     for episode_idx in range(num_episodes):
 
@@ -148,11 +152,15 @@ def get_norm_stats(dataset_dir, num_episodes):
 
             qpos = root[
                 '/observations/qpos'
-            ][()]
+            ][()][:,0:7]
 
             action = root[
                 '/action'
-            ][()]
+            ][()][:,0:7]
+
+            force = root[
+                '/observations/force'
+            ][()][:,0:6]
 
         all_qpos_data.append(
             torch.from_numpy(qpos).float()
@@ -160,6 +168,9 @@ def get_norm_stats(dataset_dir, num_episodes):
 
         all_action_data.append(
             torch.from_numpy(action).float()
+        )
+        all_force_data.append(
+            torch.from_numpy(force).float()
         )
 
     # variable-length episodes:
@@ -171,6 +182,10 @@ def get_norm_stats(dataset_dir, num_episodes):
 
     all_action_data = torch.cat(
         all_action_data,
+        dim=0
+    )
+    all_force_data = torch.cat(
+        all_force_data,
         dim=0
     )
 
@@ -190,6 +205,11 @@ def get_norm_stats(dataset_dir, num_episodes):
         1e-2,
         np.inf
     )
+
+    force_mean = all_force_data.mean(dim=0, keepdim=True)
+    force_std = torch.clip(all_force_data.std(dim=0, keepdim=True), 1e-2, np.inf)
+    action_mean = torch.cat([action_mean, force_mean], dim=1)
+    action_std = torch.cat([action_std, force_std], dim=1)
 
     qpos_mean = all_qpos_data.mean(
         dim=0,

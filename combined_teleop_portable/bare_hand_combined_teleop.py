@@ -330,7 +330,7 @@ class Zed720CameraStreamer(base.CameraStreamer):
         )
         self.thread.start()
         print(
-            f"[Check 1/3] Camera ready; HD1080 @ 30 FPS stream listening "
+            f"[Check 1/3] Camera ready; {init_params.camera_resolution} @ {init_params.camera_fps} FPS stream listening "
             f"on TCP {self.port}."
         )
 

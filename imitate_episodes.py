@@ -50,8 +50,7 @@ def main(args):
     camera_names = task_config['camera_names']
 
     # fixed parameters
-    # Right-arm-only model: qpos/action are 7D.
-    state_dim = 7
+    state_dim = 16
     lr_backbone = 1e-5
     backbone = 'resnet18'
     if policy_class == 'ACT':
@@ -337,19 +336,15 @@ def eval_bc(config, ckpt_name, save_episode=True):
                     force_analysis_history.append(force_analysis.copy())
 
                 qpos_numpy = np.array(obs['qpos'])
-                # The model was trained only on the right arm.
-                qpos_right_numpy = qpos_numpy[0:7]
-                qpos = pre_process(qpos_right_numpy)
+                qpos = pre_process(qpos_numpy)
                 qpos = torch.from_numpy(qpos).float().cuda().unsqueeze(0)
                 qpos_history[:, t] = qpos
                 curr_image = get_image(ts, camera_names)
 
-                force_numpy=np.array(obs['force'])
-                # Use only right wrist force/torque (6 channels).
-                force_right_numpy = force_numpy[0:6]
-                force_list.append(force_right_numpy.copy()) 
-                ft_data_history.append(force_right_numpy.copy())
-                force=torch.from_numpy(force_right_numpy).float().cuda().unsqueeze(0)
+                force_numpy = np.array(obs['force'])
+                force_list.append(force_numpy.copy())
+                ft_data_history.append(force_numpy.copy())
+                contact_force = torch.from_numpy(force_numpy).float().cuda().unsqueeze(0)
 
                 force_episode_data['timesteps'].append(t)
                 force_episode_data['times'].append(t * DT)
@@ -359,7 +354,7 @@ def eval_bc(config, ckpt_name, save_episode=True):
                 ### query policy
                 if config['policy_class'] == "ACT":
                     if t % query_frequency == 0:
-                        all_actions = policy(qpos, curr_image, force)
+                        all_actions = policy(qpos, curr_image, contact_force)
                     if temporal_agg:
                         all_time_actions[[t], t:t+num_queries] = all_actions
                         actions_for_curr_step = all_time_actions[:, t]
@@ -379,11 +374,7 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
                 ### post-process actions
                 raw_action = raw_action.squeeze(0).cpu().numpy()
-                right_action = post_process(raw_action)
-                # Environment expects [right arm, right hand, left arm, left hand].
-                # Keep every non-right-arm command at its current measured value.
-                action = qpos_numpy.copy()
-                action[0:7] = right_action
+                action = post_process(raw_action)
                 # M=0.01
                 # B=0.01
                 # K=10
