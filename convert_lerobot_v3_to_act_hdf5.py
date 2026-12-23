@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Convert a Dexman LeRobot v3 dataset to ACT-compatible HDF5 episodes.
 
-The converter keeps the original numeric values and does not use validity
-flags to filter, replace, or resample samples. Source columns whose names
-contain ``valid`` are intentionally omitted from the output as requested.
+Keep every frame regardless of clutch or validity flags. For each arm, use
+measured joints for the initial run of all-zero targets before its first
+nonzero target. Later commands and both hand closures are preserved.
+Source columns whose names contain ``valid`` are omitted from the output.
 
 The input can be the hand-opening tar archive. That archive already contains
 the normal LeRobot columns plus ``observation.hand_closure`` and
@@ -221,6 +222,15 @@ def decode_training_images(video_bytes: bytes, frame_count: int, width: int, hei
             yield resize_letterbox(rgb, width, height)
 
 
+def arm_targets_with_initial_hold(targets: np.ndarray, measured: np.ndarray) -> tuple[np.ndarray, int]:
+    """Treat only the leading all-zero 7D vectors as uninitialized commands."""
+    nonzero = np.flatnonzero(np.any(targets != 0, axis=1))
+    count = int(nonzero[0]) if nonzero.size else len(targets)
+    result = targets.copy()
+    result[:count] = measured[:count]
+    return result, count
+
+
 def make_hdf5_episode(
     table: pa.Table,
     video_bytes: bytes,
@@ -256,10 +266,10 @@ def make_hdf5_episode(
     if observation_closure.shape[1] != 2 or action_closure.shape[1] != 2:
         raise ValueError(f"episode {episode_index}: hand closure must be [N,2]")
 
-    right_action = source_action[:, 7:14]
-    left_action = source_action[:, 0:7]
     right_state = state[:, 7:14]
     left_state = state[:, 0:7]
+    right_action, right_hold = arm_targets_with_initial_hold(source_action[:, 7:14], right_state)
+    left_action, left_hold = arm_targets_with_initial_hold(source_action[:, 0:7], left_state)
     action = np.concatenate(
         [right_action, action_closure[:, 1:2], left_action, action_closure[:, 0:1]], axis=1
     ).astype(np.float32)
@@ -309,6 +319,8 @@ def make_hdf5_episode(
         for index, stiffness in enumerate((400, 400, 400, 200, 200, 200, 200), start=1):
             root.attrs[f"stiffness_j{index}_nm"] = stiffness
         root.attrs["valid_fields_omitted"] = True
+        root.attrs["right_arm_initial_hold_frames"] = right_hold
+        root.attrs["left_arm_initial_hold_frames"] = left_hold
 
         write_dataset(root, "action", action)
         write_dataset(root, "timestamp", require_column(table, "timestamp"))
@@ -409,6 +421,7 @@ def convert_archive(args: argparse.Namespace) -> None:
         "image_height": args.image_height,
         "image_resize_method": "area_then_letterbox_no_crop",
         "valid_fields_omitted": True,
+        "initial_zero_arm_targets": "use_same_frame_measured_joints_per_arm",
         "qpos_layout": QPOS_LAYOUT,
         "episodes_converted": len(selected),
     }

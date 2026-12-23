@@ -1,29 +1,25 @@
  [Info] [CRobotApiSystem::createRobotApi]create ok:192.168.20.3,initRef:1
- [Info] [CSessionUDP::initSession] ret： 1 session type: 0 local ip-port: 0.0.0.0-43389,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 1 local ip-port: 0.0.0.0-41458,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 2 local ip-port: 0.0.0.0-53001,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 3 local ip-port: 0.0.0.0-45465,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 4 local ip-port: 0.0.0.0-46692,remoteipPort:-0
- [Info] [CThreadProcessorBase::start] start thread processor
- [Info] [CThreadProcessorBase::start] start thread processor
- [Info] [CRobotApiImp::requestJointCount] joint count is  7
- [Info] [CRobotApiSystem::initRobotApi]init default ip:192.168.20.3
- [Info] [CRobotApiSystem::createRobotApi]create ok:192.168.20.2,initRef:1
- [Info] [CSessionUDP::initSession] ret： 1 session type: 0 local ip-port: 0.0.0.0-34138,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 1 local ip-port: 0.0.0.0-46494,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 2 local ip-port: 0.0.0.0-32809,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 3 local ip-port: 0.0.0.0-43052,remoteipPort:-0
- [Info] [CSessionUDP::initSession] ret： 1 session type: 4 local ip-port: 0.0.0.0-48894,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 0 local ip-port: 0.0.0.0-39099,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 1 local ip-port: 0.0.0.0-37051,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 2 local ip-port: 0.0.0.0-37397,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 3 local ip-port: 0.0.0.0-35369,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 4 local ip-port: 0.0.0.0-50202,remoteipPort:-0
  [Info] [CThreadProcessorBase::start] start thread processor
  [Info] [CThreadProcessorBase::start] start thread processor
  [Warning] -20006:_interpolaterPosition warning:SPD_UNREACHABLE.
  [Info] [CRobotApiImp::requestJointCount] joint count is  7
+ [Info] [CRobotApiSystem::initRobotApi]init default ip:192.168.20.3
+ [Info] [CRobotApiSystem::createRobotApi]create ok:192.168.20.2,initRef:1
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 0 local ip-port: 0.0.0.0-43084,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 1 local ip-port: 0.0.0.0-36694,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 2 local ip-port: 0.0.0.0-37199,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 3 local ip-port: 0.0.0.0-47600,remoteipPort:-0
+ [Info] [CSessionUDP::initSession] ret： 1 session type: 4 local ip-port: 0.0.0.0-52184,remoteipPort:-0
+ [Info] [CThreadProcessorBase::start] start thread processor
+ [Info] [CThreadProcessorBase::start] start thread processor
+ [Info] [CRobotApiImp::requestJointCount] joint count is  7
+ [Warning] -20006:_interpolaterPosition warning:SPD_UNREACHABLE.
  [Info] [CRobotApiSystem::destroyRobotApi]192.168.20.2, refCount:1, InitRef:0
- [Info] [CRobotStatusThreadProcessor::run] robot status thread stop
-
- [Info] [CHeartbeatThreadProcessor::run] heartbeat thread stop
- 
- [Info] [CRobotApiSystem::destroyRobotApi]192.168.20.3, refCount:1, InitRef:0
  [Info] [CRobotStatusThreadProcessor::run] robot status thread stop
 
  [Info] [CHeartbeatThreadProcessor::run] heartbeat thread stop

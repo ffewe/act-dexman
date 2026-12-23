@@ -1,7 +1,7 @@
 import pathlib
 
 ### Task parameters
-DATA_DIR = '/Volume/DexmanData/alignment/act_hdf5_lerobot_20261220T095509_a80e4061_peg_in_hole_100'
+DATA_DIR = '/Volume/DexmanData/alignment/act_hdf5_peg_in_hole_100_fixed'
 SIM_TASK_CONFIGS = {
     'sim_transfer_cube_scripted':{
         'dataset_dir': DATA_DIR ,

@@ -1,19 +1,47 @@
+# ACT 16D 推理服务器（Dexman InferenceSDK）
+# 仅加载 policy 和接收观测。相机、力传感器、回位、使能和动作执行全部归客户端。
+cd /home/kira/act-dexman
+conda activate aloha5090
+# 本机已装好依赖。新环境需先安装 ACT 依赖及 SDK 所需的 fastapi、uvicorn、websockets、PyYAML。
+# 默认读取 ~/Dexman_Lerobot/submodules/dexman_inference_sdk 和工作站的手部配置。
+# 先确认服务是否已经运行
+curl -fsS http://127.0.0.1:8780/v1/health
+# 没有服务时在前台启动。Ctrl+C 停止，切换权重时先停原服务。
+bash deploy_act_16d.sh server --model-type visual --query-frequency 40
+# 可选启动参数。每个目录需包含对应的 policy_best.ckpt 和 dataset_stats.pkl。
+# bash deploy_act_16d.sh server --model-type ft --ckpt-dir "${FT_DIR:?请设置带力权重目录}"
+# bash deploy_act_16d.sh server --model-type auto --device cuda --port 8780 --check
+# --check 只加载并预热，不监听。命令行参数优先于环境变量，环境变量优先于脚本默认值。
+# 工作站选择 hardware-policy，URL 填 http://127.0.0.1:8780，双臂双手和 scene RGB，保持 Dry-Run。
+# 跨机器时用 --host 指定服务器的局域网地址，客户端 URL 同步替换，仅在可信网络使用。
+# 观测为左臂 7、右臂 7、左手主动关节 13、右手主动关节 13。ft 通过 SDK 独立字段 wrench_compensated 接收左 6 + 右 6 维补偿力，需同步更新客户端和服务端 SDK。
+# 返回 100×16 绝对动作（左臂 7、右臂 7、左手闭合度 1、右手闭合度 1），30 Hz。
+# --query-frequency 设置规格的 n_action_steps，默认 40，工作站可覆盖。服务端每次请求都计算新的完整块。
+#
+# 另开终端做离线回放，使用同一 conda 环境和目录。无需接入机器人。
+episode=/Volume/DexmanData/alignment/act_hdf5_lerobot_20261220T095509_a80e4061_peg_in_hole_100/episode_0001.hdf5
+bash deploy_act_16d.sh replay "$episode" --frame 0
+bash deploy_act_16d.sh replay "$episode" --frame 400
+# 回放使用工作站默认首帧检查，超限返回非零退出码。当前视觉权重第 0 帧偏差 134.83°，超过 20°。
+# 这批轨迹开头有全零的手臂目标。请先核查训练动作标签，保持 Dry-Run，勿放宽护栏。
+#
+# ===== 历史本地控制入口（不属于推理服务，勿与工作站同时控制设备） =====
 # 16D 快捷启动，脚本内可修改 SDK、权重、双臂 IP 和控制参数
 cd /home/kira/act-dexman
-bash deploy_act_16d.sh check
-bash deploy_act_16d.sh dry-run --model-type visual --no-temporal-agg --query-frequency 40
-bash deploy_act_16d.sh dry-run --temporal-agg --temporal-k 0.01
+bash deploy_act_16d_local.sh check
+bash deploy_act_16d_local.sh dry-run --model-type visual --no-temporal-agg --query-frequency 40
+bash deploy_act_16d_local.sh dry-run --temporal-agg --temporal-k 0.01
 # 观察真实反馈和预测，不发控制指令
-bash deploy_act_16d.sh observe --max-steps 300 --print --print-every 10
+bash deploy_act_16d_local.sh observe --max-steps 300 --print --print-every 10
 # 本机桥使用 /dev/paxini/RIGHT 和 /dev/paxini/LEFT，退出时释放串口。检查时不使能手或连接双臂。
-bash deploy_act_16d.sh hands-check
+bash deploy_act_16d_local.sh hands-check
 # live 回位使用 Dexman_Lerobot/configs/home_pose.yaml 的 left/right、move_j_vel、move_j_acc。
 # 双手到位后依次执行左臂和右臂 MoveJ。--servo-* 和 --max-joint-step-rad 仅控制 ACT 执行阶段。
 # --enable-hands 表示已确认本次上电双手已初始化，双手空载，允许使能。live 自动张手并恢复拇指预弯，再回位双臂。不会调用上电初始化。
 # 退出时本地手桥会下使能，请确保抓持物有支撑。若使用已有使能桥，改传左右 --*-hand-socket 并去掉 --enable-hands。
 # 确认两臂路径无障碍后传 --workspace-clear，默认 ACT_HOME_TIMEOUT=30 秒。observe 仅报告偏差。
-# bash deploy_act_16d.sh live --workspace-clear --enable-hands --model-type visual --rate-hz 30 --query-frequency 40
-# bash deploy_act_16d.sh live --workspace-clear --enable-hands --model-type ft --ckpt-dir "$FT_DIR" --rate-hz 30
+# bash deploy_act_16d_local.sh live --workspace-clear --enable-hands --model-type visual --rate-hz 30 --query-frequency 40
+# bash deploy_act_16d_local.sh live --workspace-clear --enable-hands --model-type ft --ckpt-dir "$FT_DIR" --rate-hz 30
 # 命令行参数优先于环境变量，环境变量优先于脚本默认值。
 # 非聚合时每 40 个控制步推理一次，聚合时每步推理。--max-steps 按控制步计数。
 
@@ -158,22 +186,22 @@ cd /home/kira/act-dexman
 
 ### 检查依赖
 
-bash deploy_act_16d.sh check
+bash deploy_act_16d_local.sh check
 
 ### 离线测试
 
-bash deploy_act_16d.sh dry-run
+bash deploy_act_16d_local.sh dry-run
 
 ### 真机读取反馈并推理，不发送运动指令
 
-bash deploy_act_16d.sh observe \
+bash deploy_act_16d_local.sh observe \
     --print \
     --print-every 10 \
     --max-steps 300
 
 ### 真机部署视觉模型
 
-bash deploy_act_16d.sh live \
+bash deploy_act_16d_local.sh live \
     --model-type visual \
     --ckpt-dir ckpt/peg-in-hole_visual \
     --no-temporal-agg \
@@ -185,7 +213,7 @@ bash deploy_act_16d.sh live \
 
 ### 真机部署带力模型
 
-bash deploy_act_16d.sh live \
+bash deploy_act_16d_local.sh live \
     --model-type ft \
     --ckpt-dir ckpt/peg-in-hole_ft \
     --no-temporal-agg \

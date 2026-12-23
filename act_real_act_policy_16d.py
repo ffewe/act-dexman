@@ -1344,6 +1344,18 @@ class ACTRealPolicy:
     # Public API
     # ========================================================
 
+    def predict_chunk(self, observation: Dict) -> np.ndarray:
+        """One independent query for a client that buffers absolute actions."""
+        self._validate_observation(observation)
+        raw = self._query_act(observation)
+        if raw.shape != (self.chunk_size, ACTION_DIM) or not np.isfinite(raw).all():
+            raise RuntimeError(f"Invalid ACT chunk: shape={raw.shape}")
+        actions = raw * self.stats["action_std"] + self.stats["action_mean"]
+        if not np.isfinite(actions).all():
+            raise RuntimeError("Non-finite ACT action after denormalization")
+        actions[:, [7, 15]] = np.clip(actions[:, [7, 15]], 0, 1)
+        return actions.astype(np.float32, copy=False)
+
     def predict(
         self,
         observation: Dict,
